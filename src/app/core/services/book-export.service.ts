@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { jsPDF } from 'jspdf';
 import JSZip from 'jszip';
 import { FormatterService, type FormatterBookInput, type FormatterChapterInput, type FormattedPreview } from './formatter.service';
+import type { ManuscriptContentBlock } from './manuscript-content';
 import { Storage } from './storage';
 import { Supabase } from './supabase';
 
@@ -164,7 +165,7 @@ export class BookExportService {
 
     const { data: chapters, error: chaptersError } = await this.supabase.client
       .from('chapters')
-      .select('id, book_id, position, title, content, word_count')
+      .select('id, book_id, position, title, content, content_blocks, word_count')
       .eq('book_id', book.id)
       .order('position', { ascending: true });
     if (chaptersError) throw new BookExportError(`Could not load book chapters: ${chaptersError.message}`, { cause: chaptersError });
@@ -403,35 +404,81 @@ export class BookExportService {
       pdf.setFont('times', 'normal');
       pdf.setFontSize(typography.bodyFontPt);
       textColor(colors.ink);
-      const paragraphIndentMm = typography.bodyFontPt * 1.4 * 25.4 / 72;
-      for (const paragraph of chapter.paragraphs) {
-        const lines = pdf.splitTextToSize(paragraph, bodyWidth - paragraphIndentMm) as string[];
-        let offset = 0;
-        while (offset < lines.length) {
-          const count = Math.floor((bottomLimit - y - typography.paragraphSpacingMm) / typography.bodyLineHeightMm);
-          if (count < 1) {
-            addPage(displayTitle);
-            y = margin + 18;
-            pdf.setFont('times', 'normal');
-            pdf.setFontSize(typography.bodyFontPt);
-            textColor(colors.ink);
-            continue;
-          }
-          const segment = lines.slice(offset, offset + count);
-          segment.forEach((line, lineIndex) => {
-            const indent = offset === 0 && lineIndex === 0 ? paragraphIndentMm : 0;
-            pdf.text(line, margin + indent, y + lineIndex * typography.bodyLineHeightMm);
-          });
-          y += segment.length * typography.bodyLineHeightMm;
-          offset += segment.length;
-          if (offset < lines.length) {
-            addPage(displayTitle);
-            y = margin + 18;
-            pdf.setFont('times', 'normal');
-            pdf.setFontSize(typography.bodyFontPt);
-            textColor(colors.ink);
+      const setRunFont = (bold: boolean, italic: boolean, size: number) => {
+        pdf.setFont('times', bold && italic ? 'bolditalic' : bold ? 'bold' : italic ? 'italic' : 'normal');
+        pdf.setFontSize(size);
+      };
+      const wrapRuns = (runs: Array<{ text: string; bold?: boolean; italic?: boolean }>, width: number, size: number) => {
+        const lines: Array<Array<{ text: string; bold?: boolean; italic?: boolean }>> = [[]];
+        let lineWidth = 0;
+        for (const run of runs) {
+          const tokens = run.text.split(/(\s+)/).filter(Boolean);
+          for (const token of tokens) {
+            setRunFont(Boolean(run.bold), Boolean(run.italic), size);
+            const tokenWidth = pdf.getTextWidth(token);
+            if (/^\s+$/.test(token) && lines[lines.length - 1].length === 0) continue;
+            if (lineWidth + tokenWidth > width && lineWidth > 0 && !/^\s+$/.test(token)) {
+              lines.push([]);
+              lineWidth = 0;
+            }
+            if (lineWidth + tokenWidth > width && lineWidth === 0) {
+              const pieces = pdf.splitTextToSize(token, width) as string[];
+              pieces.forEach((piece, pieceIndex) => {
+                if (pieceIndex > 0) lines.push([]);
+                lines[lines.length - 1].push({ ...run, text: piece });
+                setRunFont(Boolean(run.bold), Boolean(run.italic), size);
+                lineWidth = pdf.getTextWidth(piece);
+              });
+            } else {
+              const current = lines[lines.length - 1];
+              const last = current[current.length - 1];
+              if (last && Boolean(last.bold) === Boolean(run.bold) && Boolean(last.italic) === Boolean(run.italic)) last.text += token;
+              else current.push({ ...run, text: token });
+              lineWidth += tokenWidth;
+            }
           }
         }
+        return lines.filter((line) => line.length > 0);
+      };
+
+      for (const [blockIndex, block] of chapter.contentBlocks.entries()) {
+        if (block.type === 'heading') {
+          const headingSize = block.level === 2 ? 16 : block.level === 3 ? 14 : block.level === 4 ? 12.5 : 11.5;
+          const headingText = block.runs.map((run) => run.text).join('');
+          pdf.setFont('times', 'bold');
+          pdf.setFontSize(headingSize);
+          const headingLines = pdf.splitTextToSize(headingText, bodyWidth) as string[];
+          if (y + headingLines.length * 7 + 4 > bottomLimit) {
+            addPage(displayTitle);
+            y = margin + 18;
+          }
+          pdf.text(headingLines, margin, y);
+          y += headingLines.length * 7 + 4;
+          pdf.setFont('times', 'normal');
+          pdf.setFontSize(typography.bodyFontPt);
+          continue;
+        }
+
+        const runs = block.type === 'list-item'
+          ? [{ text: block.ordered ? '—  ' : '•  ', bold: true }, ...block.runs]
+          : block.runs;
+        const indent = block.type === 'paragraph' && blockIndex > 0 ? typography.bodyFontPt * 1.4 * 25.4 / 72 : 0;
+        const lines = wrapRuns(runs, bodyWidth - indent, typography.bodyFontPt);
+        lines.forEach((line, lineIndex) => {
+          if (y + typography.bodyLineHeightMm > bottomLimit) {
+            addPage(displayTitle);
+            y = margin + 18;
+            pdf.setFont('times', 'normal');
+            pdf.setFontSize(typography.bodyFontPt);
+          }
+          let x = margin + (lineIndex === 0 ? indent : 0) + (block.type === 'list-item' ? 5 : 0);
+          for (const run of line) {
+            setRunFont(Boolean(run.bold), Boolean(run.italic), typography.bodyFontPt);
+            pdf.text(run.text, x, y);
+            x += pdf.getTextWidth(run.text);
+          }
+          y += typography.bodyLineHeightMm;
+        });
         y += typography.paragraphSpacingMm;
       }
     }
@@ -483,7 +530,7 @@ export class BookExportService {
     bookFolder.file('styles.css', this.epubStyles(preview));
     bookFolder.file('title.xhtml', this.titleDocument(preview));
     bookFolder.file('toc.xhtml', this.tocDocument(preview));
-    presentation.chapters.forEach((chapter, index) => bookFolder.file(chapterFiles[index], this.chapterDocument(chapter.chapterLabel, chapter.title, chapter.paragraphs)));
+    presentation.chapters.forEach((chapter, index) => bookFolder.file(chapterFiles[index], this.chapterDocument(chapter.chapterLabel, chapter.title, chapter.contentBlocks)));
 
     return zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }
@@ -517,9 +564,19 @@ export class BookExportService {
     return this.xhtmlDocument(preview.presentation.contentsPage.title, `<section class="toc"><p class="overline">${this.escapeXml(preview.presentation.contentsPage.overline)}</p><h1>${this.escapeXml(preview.presentation.contentsPage.title)}</h1><ol>${entries}</ol></section>`);
   }
 
-  private chapterDocument(chapterLabel: string | null, title: string, paragraphs: string[]): string {
+  private chapterDocument(chapterLabel: string | null, title: string, blocks: ManuscriptContentBlock[]): string {
     const label = chapterLabel ? `<p class="chapter-label">${this.escapeXml(chapterLabel)}</p>` : '';
-    const body = paragraphs.map((paragraph) => `<p>${this.escapeXml(paragraph)}</p>`).join('');
+    const body = blocks.map((block) => {
+      const runs = block.runs.map((run) => {
+        let text = this.escapeXml(run.text);
+        if (run.italic) text = `<em>${text}</em>`;
+        if (run.bold) text = `<strong>${text}</strong>`;
+        return text;
+      }).join('');
+      if (block.type === 'heading') return `<h${block.level ?? 2} class="subheading subheading-${block.level ?? 2}">${runs}</h${block.level ?? 2}>`;
+      if (block.type === 'list-item') return `<p class="list-item"><span aria-hidden="true">${block.ordered ? '—' : '•'}</span>${runs}</p>`;
+      return `<p>${runs}</p>`;
+    }).join('');
     return this.xhtmlDocument(title, `<section class="chapter">${label}<h1>${this.escapeXml(title)}</h1>${body}</section>`);
   }
 
@@ -530,7 +587,7 @@ export class BookExportService {
   private epubStyles(preview: FormattedPreview): string {
     const { typography, colors } = preview.presentation;
     const margin = typography.pageMarginMm / 5;
-    return `body{font-family:${typography.bodyFontFamily};font-size:${typography.bodyFontPt}pt;line-height:${typography.bodyLineHeightMm / typography.bodyFontPt};color:${colors.ink};background:${colors.paper};margin:${margin}%;}h1{text-align:center;font-family:${typography.headingFontFamily};font-size:${typography.chapterTitleFontPt}pt;font-weight:normal;line-height:1.2;margin:2em 0;color:${colors.ink};}.overline,.chapter-label{color:${colors.accent};text-align:center;text-indent:0;font:small sans-serif;letter-spacing:.14em;}.title-page{display:flex;min-height:80vh;flex-direction:column;justify-content:center;text-align:center;break-after:page;}.title-page .overline,.title-page .author,.title-page .imprint{text-indent:0;}.title-page .author{font-style:italic;font-size:1.25em;}.title-page .imprint{font-size:small;color:${colors.muted};}.title-rule{text-align:center;color:${colors.accent};margin:1em 0;border-top:1px solid ${colors.rule};padding-top:.5em;}.toc{break-after:page;}.toc h1{font-size:${typography.contentsTitleFontPt}pt;}.toc ol{list-style:none;padding:0;}.toc li{margin:1em 0;border-bottom:1px dotted ${colors.rule};}.toc li a{display:flex;gap:1em;color:inherit;text-decoration:none;}.toc li a span:first-child{font-size:small;color:${colors.accent};}.toc li a span:last-child{flex:1;}p{text-indent:1.4em;margin:.6em 0;line-height:${typography.bodyLineHeightMm / typography.bodyFontPt};}.chapter{break-before:page;}.chapter-label{text-indent:0;}`;
+    return `body{font-family:${typography.bodyFontFamily};font-size:${typography.bodyFontPt}pt;line-height:${typography.bodyLineHeightMm / typography.bodyFontPt};color:${colors.ink};background:${colors.paper};margin:${margin}%;}h1{text-align:center;font-family:${typography.headingFontFamily};font-size:${typography.chapterTitleFontPt}pt;font-weight:normal;line-height:1.2;margin:2em 0;color:${colors.ink};}.overline,.chapter-label{color:${colors.accent};text-align:center;text-indent:0;font:small sans-serif;letter-spacing:.14em;}.title-page{display:flex;min-height:80vh;flex-direction:column;justify-content:center;text-align:center;break-after:page;}.title-page .overline,.title-page .author,.title-page .imprint{text-indent:0;}.title-page .author{font-style:italic;font-size:1.25em;}.title-page .imprint{font-size:small;color:${colors.muted};}.title-rule{text-align:center;color:${colors.accent};margin:1em 0;border-top:1px solid ${colors.rule};padding-top:.5em;}.toc{break-after:page;}.toc h1{font-size:${typography.contentsTitleFontPt}pt;}.toc ol{list-style:none;padding:0;}.toc li{margin:1em 0;border-bottom:1px dotted ${colors.rule};}.toc li a{display:flex;gap:1em;color:inherit;text-decoration:none;}.toc li a span:first-child{font-size:small;color:${colors.accent};}.toc li a span:last-child{flex:1;}p{text-indent:1.4em;margin:.6em 0;line-height:${typography.bodyLineHeightMm / typography.bodyFontPt};}.chapter{break-before:page;}.chapter-label{text-indent:0;}.chapter h2,.chapter h3,.chapter h4,.chapter h5{font-family:${typography.headingFontFamily};color:${colors.ink};line-height:1.3;margin:1.4em 0 .6em;text-indent:0;}.chapter h2{font-size:1.2em}.chapter h3{font-size:1.1em}.chapter h4{font-size:1.02em}.chapter h5{font-size:.96em;font-style:italic}.chapter .list-item{display:flex;gap:.6em;padding-left:1.4em;text-indent:0}.chapter .list-item span{color:${colors.accent}}`;
   }
 
   private fileSlug(title: string): string {

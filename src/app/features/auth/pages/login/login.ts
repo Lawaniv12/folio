@@ -1,7 +1,8 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Supabase } from '../../../../core/services/supabase';
+import { Auth } from '../../services/auth';
+import { safeAuthDestination } from '../../auth-redirect';
 
 @Component({
   standalone: true,
@@ -10,8 +11,8 @@ import { Supabase } from '../../../../core/services/supabase';
   styleUrl: './login.scss',
   templateUrl: './login.html',
 })
-export class Login {
-  private readonly supabase = inject(Supabase);
+export class Login implements OnInit {
+  private readonly auth = inject(Auth);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
@@ -19,6 +20,10 @@ export class Login {
   protected password = '';
   protected readonly notice = signal('');
   protected readonly isSigningIn = signal(false);
+
+  ngOnInit(): void {
+    void this.redirectIfSignedIn();
+  }
 
   protected async signIn(): Promise<void> {
     const email = this.email.trim();
@@ -31,16 +36,26 @@ export class Login {
     this.isSigningIn.set(true);
     this.notice.set('');
     try {
-      await this.supabase.signIn(email, this.password);
-      const requestedUrl = this.route.snapshot.queryParamMap.get('returnUrl');
-      const destination = requestedUrl?.startsWith('/') && !requestedUrl.startsWith('//')
-        ? requestedUrl
-        : '/dashboard';
-      await this.router.navigateByUrl(destination);
+      await this.auth.signIn(email, this.password);
+      await this.router.navigateByUrl(this.destination(), { replaceUrl: true });
     } catch (error: unknown) {
       this.notice.set(error instanceof Error ? error.message : 'Unable to sign in. Please try again.');
     } finally {
       this.isSigningIn.set(false);
     }
+  }
+
+  private async redirectIfSignedIn(): Promise<void> {
+    try {
+      if (await this.auth.getSession()) {
+        await this.router.navigateByUrl(this.destination(), { replaceUrl: true });
+      }
+    } catch (error: unknown) {
+      this.notice.set(error instanceof Error ? error.message : 'Unable to verify your sign-in session.');
+    }
+  }
+
+  private destination(): string {
+    return safeAuthDestination(this.route.snapshot.queryParamMap.get('returnUrl'));
   }
 }

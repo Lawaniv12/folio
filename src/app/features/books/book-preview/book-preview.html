@@ -41,11 +41,20 @@
 						<section class="paper-chapter" [id]="'chapter-' + chapter.id" [attr.aria-labelledby]="'chapter-heading-' + chapter.id">
 							@if (chapter.chapterLabel) { <p class="chapter-kicker">{{ chapter.chapterLabel }}</p> }
 							<h2 [id]="'chapter-heading-' + chapter.id">{{ chapter.title }}</h2>
-							<div class="chapter-body">@for (paragraph of chapter.paragraphs; track $index) {<p>{{ paragraph }}</p>}</div>
+							<div class="chapter-body">@for (block of chapter.contentBlocks; track $index) {
+								@if (block.type === 'heading') {
+									<div class="chapter-subheading" role="heading" [attr.aria-level]="block.level" [class]="'chapter-subheading chapter-subheading-level-' + block.level"><ng-container [ngTemplateOutlet]="inlineRuns" [ngTemplateOutletContext]="{ $implicit: block.runs }"></ng-container></div>
+								} @else if (block.type === 'list-item') {
+									<p class="chapter-list-item"><span aria-hidden="true">{{ block.ordered ? '—' : '•' }}</span><ng-container [ngTemplateOutlet]="inlineRuns" [ngTemplateOutletContext]="{ $implicit: block.runs }"></ng-container></p>
+								} @else {
+									<p><ng-container [ngTemplateOutlet]="inlineRuns" [ngTemplateOutletContext]="{ $implicit: block.runs }"></ng-container></p>
+								}
+							}</div>
 							<footer class="chapter-footer"><span>{{ chapter.title }}</span><span>{{ chapter.firstPage }}</span></footer>
 						</section>
 					}
 				</article>
+				<ng-template #inlineRuns let-runs>@for (run of runs; track $index) { @if (run.bold && run.italic) { <strong><em>{{ run.text }}</em></strong> } @else if (run.bold) { <strong>{{ run.text }}</strong> } @else if (run.italic) { <em>{{ run.text }}</em> } @else { {{ run.text }} } }</ng-template>
 			</main>
 		</div>
 	}

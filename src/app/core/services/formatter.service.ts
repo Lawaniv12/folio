@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { manuscriptBlockText, type ManuscriptContentBlock } from './manuscript-content';
 
 export interface FormatterBookInput {
   id: string;
@@ -14,6 +15,7 @@ export interface FormatterChapterInput {
   position: number;
   title: string;
   content: string;
+  content_blocks?: ManuscriptContentBlock[] | null;
   word_count: number;
 }
 
@@ -24,6 +26,7 @@ export interface FormattedChapter {
   chapterLabel: string | null;
   title: string;
   paragraphs: string[];
+  contentBlocks: ManuscriptContentBlock[];
   wordCount: number;
   estimatedPages: number;
   firstPage: number;
@@ -97,7 +100,8 @@ export class FormatterService {
     const normalizedChapters = [...chapters]
       .sort((first, second) => first.position - second.position)
       .map((chapter) => {
-        const paragraphs = this.normalizeSpacing(chapter.content);
+        const contentBlocks = this.normalizeContentBlocks(chapter.content_blocks, chapter.content);
+        const paragraphs = contentBlocks.map(manuscriptBlockText).filter(Boolean);
         const wordCount = this.calculateWordCount(paragraphs.join(' '));
         const estimatedPages = Math.max(1, Math.ceil(wordCount / this.wordsPerPage));
         const section = this.classifySection(chapter.title);
@@ -125,6 +129,7 @@ export class FormatterService {
           chapterLabel: displayHeading.chapterLabel,
           title: displayHeading.title,
           paragraphs,
+          contentBlocks,
           wordCount,
           estimatedPages,
           firstPage: 0,
@@ -214,6 +219,22 @@ export class FormatterService {
       .split(/\n\s*\n|\n/)
       .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
       .filter(Boolean);
+  }
+
+  private normalizeContentBlocks(blocks: ManuscriptContentBlock[] | null | undefined, content: string): ManuscriptContentBlock[] {
+    if (Array.isArray(blocks) && blocks.length > 0) {
+      return blocks.flatMap((block) => {
+        if (!block || !Array.isArray(block.runs)) return [];
+        const type = block.type === 'heading' || block.type === 'list-item' ? block.type : 'paragraph';
+        const runs = block.runs
+          .filter((run) => run && typeof run.text === 'string' && run.text.length > 0)
+          .map((run) => ({ text: run.text, ...(run.bold ? { bold: true } : {}), ...(run.italic ? { italic: true } : {}) }));
+        if (!runs.length) return [];
+        const level = block.level && block.level >= 2 && block.level <= 5 ? block.level : 2;
+        return [{ type, runs, ...(type === 'heading' ? { level } : {}), ...(type === 'list-item' ? { ordered: Boolean(block.ordered) } : {}) }];
+      });
+    }
+    return this.normalizeSpacing(content).map((paragraph) => ({ type: 'paragraph', runs: [{ text: paragraph }] }));
   }
 
   normalizeHeading(heading: string, position: number): string {

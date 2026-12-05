@@ -79,4 +79,29 @@ describe('FormatterService chapter display formatting', () => {
     ]);
     expect(preview.presentation.tableOfContents).toEqual(preview.tableOfContents);
   });
+
+  it('preserves imported subheading levels and inline emphasis in structured chapter content', () => {
+    const preview = formatter.formatBook(book, [{
+      id: 'structured',
+      position: 1,
+      title: 'Chapter 1: Momentum',
+      content: 'Opening text.\n\nA subtopic\n\nEmphasized words.',
+      word_count: 5,
+      content_blocks: [
+        { type: 'paragraph', runs: [{ text: 'Opening text.' }] },
+        { type: 'heading', level: 3, runs: [{ text: 'A subtopic' }] },
+        { type: 'paragraph', runs: [{ text: 'Emphasized ' }, { text: 'words', bold: true }, { text: '.', italic: true }] },
+      ],
+    }]);
+    const blocks = preview.chapters[0]?.contentBlocks;
+
+    expect(blocks).toHaveLength(3);
+    expect(blocks?.[1]).toEqual({ type: 'heading', level: 3, runs: [{ text: 'A subtopic' }] });
+    expect(blocks?.[2]?.runs).toEqual([{ text: 'Emphasized ' }, { text: 'words', bold: true }, { text: '.', italic: true }]);
+  });
+
+  it('converts existing plain-text chapters into paragraph blocks', () => {
+    const chapter = formatChapter(1, 'Chapter 1: Legacy');
+    expect(chapter.contentBlocks).toEqual([{ type: 'paragraph', runs: [{ text: 'A little text for this chapter.' }] }]);
+  });
 });

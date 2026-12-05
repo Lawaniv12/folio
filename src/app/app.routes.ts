@@ -9,6 +9,26 @@ export const routes: Routes = [
 		title: 'Sign in · Folio Author Studio',
 	},
 	{
+		path: 'register',
+		loadComponent: () => import('./features/auth/pages/register/register').then((module) => module.Register),
+		title: 'Create account · Folio Author Studio',
+	},
+	{
+		path: 'forgot-password',
+		loadComponent: () => import('./features/auth/pages/forgot-password/forgot-password').then((module) => module.ForgotPassword),
+		title: 'Reset password · Folio Author Studio',
+	},
+	{
+		path: 'reset-password',
+		loadComponent: () => import('./features/auth/pages/reset-password/reset-password').then((module) => module.ResetPassword),
+		title: 'Choose a new password · Folio Author Studio',
+	},
+	{
+		path: 'auth/callback',
+		loadComponent: () => import('./features/auth/pages/auth-callback/auth-callback').then((module) => module.AuthCallback),
+		title: 'Verifying your account · Folio Author Studio',
+	},
+	{
 		path: '',
 		component: StudioLayout,
 		canActivate: [authGuard],

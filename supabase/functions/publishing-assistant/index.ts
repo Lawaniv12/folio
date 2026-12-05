@@ -81,7 +81,7 @@ Deno.serve(async (request: Request) => {
 
     const { data: chapterRows, error: chapterError } = await supabase
       .from('chapters')
-      .select('position, title, content, word_count')
+      .select('position, title, content, content_blocks, word_count')
       .eq('book_id', book.id)
       .order('position', { ascending: true })
       .limit(100);
@@ -92,7 +92,7 @@ Deno.serve(async (request: Request) => {
     let remainingCharacters = maxContextCharacters;
     let truncated = false;
     const chapters = chapterRows.map((chapter) => {
-      const original = typeof chapter.content === 'string' ? chapter.content : '';
+      const original = renderChapterText(chapter.content_blocks, chapter.content);
       const content = original.slice(0, Math.max(0, remainingCharacters));
       remainingCharacters -= content.length;
       if (content.length < original.length) truncated = true;
@@ -209,4 +209,20 @@ function json(body: unknown, status: number): Response {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
+}
+
+function renderChapterText(blocks: unknown, fallback: unknown): string {
+  if (Array.isArray(blocks) && blocks.length) {
+    return blocks.map((item) => {
+      if (!item || typeof item !== 'object') return '';
+      const block = item as { type?: unknown; level?: unknown; ordered?: unknown; runs?: unknown };
+      const runs = Array.isArray(block.runs)
+        ? block.runs.map((run) => run && typeof run === 'object' && typeof (run as { text?: unknown }).text === 'string' ? (run as { text: string }).text : '').join('')
+        : '';
+      if (block.type === 'heading') return `\n${'#'.repeat(Math.min(5, Math.max(2, Number(block.level) || 2)))} ${runs}\n`;
+      if (block.type === 'list-item') return `${block.ordered ? '1.' : '•'} ${runs}`;
+      return runs;
+    }).filter(Boolean).join('\n\n');
+  }
+  return typeof fallback === 'string' ? fallback : '';
 }

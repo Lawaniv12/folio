@@ -39,7 +39,14 @@ export class Supabase {
 			throw new Error('Supabase URL and publishable key must be configured in the Angular environment.');
 		}
 
-		this.client = createClient(environment.supabaseUrl, environment.supabaseAnonKey);
+		this.client = createClient(environment.supabaseUrl, environment.supabaseAnonKey, {
+			auth: {
+				autoRefreshToken: true,
+				detectSessionInUrl: true,
+				flowType: 'pkce',
+				persistSession: true,
+			},
+		});
 		this.client.auth.onAuthStateChange((_event, session) => {
 			this.currentUser.set(session?.user ?? null);
 		});

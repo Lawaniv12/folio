@@ -44,6 +44,17 @@ To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use th
 ng test
 ```
 
+## Supabase authentication redirects
+
+The authentication flow uses the existing Supabase client and its persisted browser session. In the Supabase dashboard, configure the Auth URL settings before using registration or password recovery:
+
+- Set the **Site URL** to the deployed application origin.
+- Add the local and deployed `/auth/callback` and `/reset-password` URLs to **Redirect URLs**. For local development, these are `http://localhost:4200/auth/callback` and `http://localhost:4200/reset-password`.
+- Enable email confirmation if new users must verify their address before signing in. The app directs confirmation emails to `/auth/callback` and reset emails to `/reset-password`.
+- Ensure the email confirmation and password recovery email templates use Supabase’s redirect target so the configured application route receives the verification link.
+
+Redirect URLs must match the actual application origins. The frontend cannot enable email confirmation or change Supabase project email-template settings.
+
 ## Running end-to-end tests
 
 For end-to-end (e2e) testing, run:

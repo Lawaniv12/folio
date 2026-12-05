@@ -1,5 +1,5 @@
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
-import { UpperCasePipe } from '@angular/common';
+import { NgTemplateOutlet, UpperCasePipe } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { BookExportService, type PdfPageFormat } from '../../../core/services/book-export.service';
 import { FormatterBookInput, FormatterChapterInput, FormatterService, FormattedPreview } from '../../../core/services/formatter.service';
@@ -12,7 +12,7 @@ interface ChapterRow extends FormatterChapterInput {}
 
 @Component({
   standalone: true,
-  imports: [RouterLink, UpperCasePipe],
+  imports: [RouterLink, UpperCasePipe, NgTemplateOutlet],
   selector: 'app-book-preview',
   styleUrl: './book-preview.scss',
   templateUrl: './book-preview.html',
@@ -90,7 +90,7 @@ export class BookPreview implements OnInit {
 
       const { data: chapters, error: chaptersError } = await this.supabase.client
         .from('chapters')
-        .select('id, position, title, content, word_count')
+        .select('id, position, title, content, content_blocks, word_count')
         .eq('book_id', book.id)
         .order('position', { ascending: true });
       if (chaptersError) throw chaptersError;
